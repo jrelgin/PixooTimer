@@ -8,6 +8,36 @@
 import AppKit
 import SwiftUI
 
+/// Reports hover in and out for the whole window.
+///
+/// SwiftUI's `.onHover` installs a tracking area that only fires while the app
+/// is active; this timer is meant to be hovered *while you work in something
+/// else*, so the tracking area is installed here with `.activeAlways`.
+@MainActor
+private final class HoverTrackingView: NSView {
+    var onHoverChange: ((Bool) -> Void)?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onHoverChange?(false)
+    }
+}
+
 @MainActor
 class FallbackTimerWindow {
     private var window: NSWindow?
@@ -16,6 +46,8 @@ class FallbackTimerWindow {
     private var minutes: Int = 0
     private var progress: Double = 0.0
     private var isFlashing: Bool = false
+    private var label: String?
+    private var isHovering: Bool = false
 
     private let windowSizeKey = "fallbackWindowPosition"
 
@@ -25,7 +57,16 @@ class FallbackTimerWindow {
 
     private func setupWindow() {
         let contentView = FallbackTimerView(minutes: minutes, progress: progress, isFlashing: isFlashing)
-        hostingView = NSHostingView(rootView: contentView)
+        let hostingView = NSHostingView(rootView: contentView)
+        self.hostingView = hostingView
+
+        let container = HoverTrackingView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        container.onHoverChange = { [weak self] hovering in
+            self?.setHovering(hovering)
+        }
 
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 120, height: 120),
@@ -34,7 +75,7 @@ class FallbackTimerWindow {
             defer: false
         )
 
-        window?.contentView = hostingView
+        window?.contentView = container
         window?.isOpaque = false
         window?.backgroundColor = .clear
         window?.level = .floating
@@ -114,17 +155,30 @@ class FallbackTimerWindow {
     }
 
     func show() {
+        // The display loop calls this every tick; re-ordering an already visible
+        // window would keep shuffling it above other floating windows.
+        guard window?.isVisible != true else { return }
         window?.orderFront(nil)
     }
 
     func hide() {
+        guard window?.isVisible == true else { return }
+        isHovering = false
         window?.orderOut(nil)
+        updateView()
     }
 
-    func update(minutes: Int, progress: Double) {
+    func update(minutes: Int, progress: Double, label: String?) {
         self.minutes = minutes
         self.progress = progress
+        self.label = label
         self.isFlashing = false
+        updateView()
+    }
+
+    private func setHovering(_ hovering: Bool) {
+        guard isHovering != hovering else { return }
+        isHovering = hovering
         updateView()
     }
 
@@ -149,7 +203,9 @@ class FallbackTimerWindow {
         hostingView?.rootView = FallbackTimerView(
             minutes: minutes,
             progress: progress,
-            isFlashing: isFlashing
+            isFlashing: isFlashing,
+            label: label,
+            isHovering: isHovering
         )
     }
 }

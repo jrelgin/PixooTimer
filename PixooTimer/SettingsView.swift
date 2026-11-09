@@ -11,6 +11,10 @@ import AppKit
 struct SettingsView: View {
     @AppStorage("pixooIP") private var ipAddress: String = ""
     @AppStorage("completionSound") private var selectedSound: String = "Glass"
+    @AppStorage(TimerSettings.Key.alwaysShowDesktopTimer) private var alwaysShowDesktopTimer: Bool = false
+    @AppStorage(TimerSettings.Key.askForTimerLabel) private var askForTimerLabel: Bool = false
+    @AppStorage(TimerSettings.Key.showLabelOnHover) private var showLabelOnHover: Bool = true
+    @AppStorage(TimerSettings.Key.showLabelOnCompletion) private var showLabelOnCompletion: Bool = true
     @State private var testStatus: TestStatus = .idle
     @State private var isTesting: Bool = false
 
@@ -56,6 +60,8 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Always show desktop timer", isOn: $alwaysShowDesktopTimer)
+
                 Picker("Completion Sound", selection: $selectedSound) {
                     ForEach(systemSounds, id: \.self) { sound in
                         Text(sound).tag(sound)
@@ -66,15 +72,27 @@ struct SettingsView: View {
                     playSound(selectedSound)
                 }
             } header: {
-                Text("Mac Fallback")
+                Text("Desktop Timer")
             } footer: {
-                Text("Sound plays when timer completes (if Pixoo unavailable).")
+                Text("The desktop timer always appears when the Pixoo is unavailable. Turn this on to keep it on screen even while the Pixoo is showing the timer.\n\nThe sound plays when a timer completes without the Pixoo.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Section {
+                Toggle("Ask what the timer is for", isOn: $askForTimerLabel)
+                Toggle("Show label when hovering the timer", isOn: $showLabelOnHover)
+                Toggle("Show label when the timer ends", isOn: $showLabelOnCompletion)
+            } header: {
+                Text("Timer Labels")
+            } footer: {
+                Text("With the first option off, label a single timer from the menu's “Start with Label…”.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
         }
         .formStyle(.grouped)
-        .frame(width: 300, height: 280)
+        .frame(width: 340, height: 650)
         .padding()
     }
 

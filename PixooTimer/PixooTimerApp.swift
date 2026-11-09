@@ -13,6 +13,12 @@ struct PixooTimerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var timerManager = TimerManager(pixooClient: PixooClient.shared)
 
+    init() {
+        // Before any view reads a preference, so "on unless turned off" toggles
+        // start out on.
+        TimerSettings.registerDefaults()
+    }
+
     var body: some Scene {
         MenuBarExtra(
             timerManager.isRunning ? "\(timerManager.minutesRemaining)" : "Timer",
@@ -82,7 +88,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        let userInfo = response.notification.request.content.userInfo
         var minutes: Int? = nil
+        var label: String? = nil
 
         switch response.actionIdentifier {
         case "START_5":
@@ -90,16 +98,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         case "START_10":
             minutes = 10
         case "REPEAT":
-            minutes = response.notification.request.content.userInfo["duration"] as? Int
+            // Repeating a timer repeats what it was for, too.
+            minutes = userInfo["duration"] as? Int
+            label = userInfo["label"] as? String
         default:
             break
         }
 
         if let minutes = minutes {
+            var payload: [String: Any] = ["minutes": minutes]
+            if let label {
+                payload["label"] = label
+            }
             NotificationCenter.default.post(
                 name: .startTimerFromNotification,
                 object: nil,
-                userInfo: ["minutes": minutes]
+                userInfo: payload
             )
         }
         completionHandler()

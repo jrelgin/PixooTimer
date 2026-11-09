@@ -38,6 +38,9 @@ struct FallbackTimerView: View {
     let minutes: Int
     let progress: Double
     let isFlashing: Bool
+    /// What the timer is for. Nil when unlabelled or when the hover reveal is off.
+    var label: String? = nil
+    var isHovering: Bool = false
 
     // Same gradient colors as Pixoo display (vivid)
     private let cyan = Color(red: 0/255, green: 220/255, blue: 255/255)      // Bright Cyan
@@ -74,7 +77,49 @@ struct FallbackTimerView: View {
                 .shadow(color: .black.opacity(0.3), radius: 2, x: 1, y: 1)
         }
         .frame(width: 120, height: 120)
+        .overlay(alignment: .bottom) { labelBand }
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .animation(.easeOut(duration: 0.15), value: showsLabel)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityDescription)
+    }
+
+    /// The label only appears on hover: at rest the tile is a glanceable count,
+    /// and the "what for" is there the moment you point at it.
+    @ViewBuilder
+    private var labelBand: some View {
+        if showsLabel, let label {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .shadow(color: .black.opacity(0.5), radius: 2, x: 0, y: 1)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
+                .padding(.top, 16)
+                .frame(maxWidth: .infinity)
+                .background(
+                    LinearGradient(
+                        colors: [.black.opacity(0), .black.opacity(0.65)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .transition(.opacity)
+        }
+    }
+
+    private var showsLabel: Bool {
+        guard let label, !label.isEmpty else { return false }
+        return isHovering && !isFlashing
+    }
+
+    private var accessibilityDescription: String {
+        let time = "\(minutes) minutes remaining"
+        guard let label, !label.isEmpty else { return time }
+        return "\(label), \(time)"
     }
 
     private var gradientColors: [Color] {
@@ -94,11 +139,24 @@ struct FallbackTimerView: View {
 }
 
 #Preview {
-    VStack(spacing: 20) {
-        FallbackTimerView(minutes: 25, progress: 0.0, isFlashing: false)
-        FallbackTimerView(minutes: 10, progress: 0.5, isFlashing: false)
-        FallbackTimerView(minutes: 1, progress: 0.95, isFlashing: false)
-        FallbackTimerView(minutes: 0, progress: 1.0, isFlashing: true)
+    HStack(spacing: 20) {
+        VStack(spacing: 20) {
+            FallbackTimerView(minutes: 25, progress: 0.0, isFlashing: false)
+            FallbackTimerView(minutes: 10, progress: 0.5, isFlashing: false)
+            FallbackTimerView(minutes: 1, progress: 0.95, isFlashing: false)
+            FallbackTimerView(minutes: 0, progress: 1.0, isFlashing: true)
+        }
+
+        VStack(spacing: 20) {
+            FallbackTimerView(minutes: 25, progress: 0.0, isFlashing: false,
+                              label: "Deep work", isHovering: true)
+            FallbackTimerView(minutes: 10, progress: 0.5, isFlashing: false,
+                              label: "Bread out of the oven", isHovering: true)
+            FallbackTimerView(minutes: 1, progress: 0.95, isFlashing: false,
+                              label: "Deep work", isHovering: false)
+            FallbackTimerView(minutes: 0, progress: 1.0, isFlashing: true,
+                              label: "Deep work", isHovering: true)
+        }
     }
     .padding()
     .background(Color.gray)

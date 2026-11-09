@@ -10,16 +10,24 @@ import AppKit
 import Combine
 import UserNotifications
 
-enum DisplayMode {
-    case pixoo(originalChannel: Int)
-    case macFallback
+/// Where a running timer is being drawn.
+///
+/// The Pixoo and the desktop window are no longer either/or: the desktop timer
+/// can be pinned on (Settings → "Always show desktop timer") while the Pixoo
+/// drives the LED panel, so the two are tracked independently.
+struct TimerDisplay {
+    /// Channel to restore on the Pixoo when the timer ends.
+    /// Nil when the Pixoo isn't driving this timer.
+    let pixooOriginalChannel: Int?
+
+    var usesPixoo: Bool { pixooOriginalChannel != nil }
 }
 
 @MainActor
 class TimerManager: ObservableObject {
     enum State {
         case idle
-        case running(endTime: Date, totalMinutes: Int, displayMode: DisplayMode)
+        case running(endTime: Date, totalMinutes: Int, label: String?, display: TimerDisplay)
     }
 
     private(set) var state: State = .idle {
@@ -27,11 +35,13 @@ class TimerManager: ObservableObject {
     }
     private var displayTimer: Timer?
     private var lastDisplayedMinute: Int = -1
-    private var lastDisplayUpdate: Date = .distantPast
+    private var lastPixooUpdate: Date = .distantPast
 
     private let pixooClient: PixooClient
     private let frameRenderer = FrameRenderer()
     private var fallbackWindow: FallbackTimerWindow?
+    private var labelPromptWindow: TimerLabelPromptWindow?
+    private var completionWindow: TimerCompletionWindow?
 
     var onStateChange: (() -> Void)?
 
@@ -40,14 +50,20 @@ class TimerManager: ObservableObject {
         return false
     }
 
+    /// What the running timer is for, if it was given a label.
+    var label: String? {
+        guard case .running(_, _, let label, _) = state else { return nil }
+        return label
+    }
+
     var minutesRemaining: Int {
-        guard case .running(let endTime, _, _) = state else { return 0 }
+        guard case .running(let endTime, _, _, _) = state else { return 0 }
         let remaining = endTime.timeIntervalSinceNow
         return max(0, Int(ceil(remaining / 60)))
     }
 
     var progress: Double {
-        guard case .running(let endTime, let totalMinutes, _) = state else { return 0 }
+        guard case .running(let endTime, let totalMinutes, _, _) = state else { return 0 }
         let totalSeconds = Double(totalMinutes * 60)
         let remainingSeconds = endTime.timeIntervalSinceNow
         return max(0, min(1, 1 - (remainingSeconds / totalSeconds)))
@@ -65,68 +81,107 @@ class TimerManager: ObservableObject {
             queue: .main
         ) { [weak self] notification in
             guard let minutes = notification.userInfo?["minutes"] as? Int else { return }
+            let label = notification.userInfo?["label"] as? String
             Task { @MainActor in
-                await self?.startTimer(minutes: minutes)
+                await self?.startTimer(minutes: minutes, label: label)
             }
         }
     }
 
     // MARK: - Public Methods
 
-    func startTimer(minutes: Int) async {
+    /// Starts a timer, asking what it's for first when that preference is on.
+    ///
+    /// This is what the menu's duration items call, so the "ask me" setting is
+    /// honoured from every entry point without each of them knowing about it.
+    func start(minutes: Int, askForLabel: Bool) {
+        if askForLabel {
+            promptForLabel(minutes: minutes)
+        } else {
+            Task { await startTimer(minutes: minutes) }
+        }
+    }
+
+    /// Opens the label prompt for a duration. Starts the timer once the prompt
+    /// is accepted; starts nothing if it's cancelled.
+    func promptForLabel(minutes: Int) {
+        if labelPromptWindow == nil {
+            labelPromptWindow = TimerLabelPromptWindow()
+        }
+
+        labelPromptWindow?.present(
+            minutes: minutes,
+            onStart: { [weak self] label in
+                Task { @MainActor in
+                    await self?.startTimer(minutes: minutes, label: label)
+                }
+            },
+            onCancel: {}
+        )
+    }
+
+    func startTimer(minutes: Int, label: String? = nil) async {
+        let label = TimerSettings.normalizedLabel(label)
+        if let label {
+            TimerSettings.rememberLabel(label)
+        }
+
+        // A new timer supersedes the previous one's alert.
+        completionWindow?.dismiss()
+
         // If already running with Pixoo, preserve original channel
         var originalChannel: Int? = nil
-        if case .running(_, _, .pixoo(let channel)) = state {
-            originalChannel = channel
+        if case .running(_, _, _, let display) = state {
+            originalChannel = display.pixooOriginalChannel
         }
 
         // Stop existing timer
         stopDisplayTimer()
 
         // Try to connect to Pixoo (quick check with 1.5s timeout)
-        let displayMode: DisplayMode
+        let display: TimerDisplay
         if let existing = originalChannel {
             // Already connected, reuse channel
             try? await pixooClient.resetAnimationId()
-            displayMode = .pixoo(originalChannel: existing)
+            display = TimerDisplay(pixooOriginalChannel: existing)
         } else if let channel = await pixooClient.quickCheck() {
             // Pixoo responded quickly
             try? await pixooClient.resetAnimationId()
-            displayMode = .pixoo(originalChannel: channel)
+            display = TimerDisplay(pixooOriginalChannel: channel)
         } else {
-            // Pixoo unavailable or too slow, use fallback
-            displayMode = .macFallback
+            // Pixoo unavailable or too slow, use the desktop window alone
+            display = TimerDisplay(pixooOriginalChannel: nil)
         }
 
         // Set state
         let endTime = Date().addingTimeInterval(TimeInterval(minutes * 60))
-        state = .running(endTime: endTime, totalMinutes: minutes, displayMode: displayMode)
+        state = .running(endTime: endTime, totalMinutes: minutes, label: label, display: display)
         lastDisplayedMinute = -1
-        lastDisplayUpdate = .distantPast
+        lastPixooUpdate = .distantPast
 
         // Start display updates
         startDisplayTimer()
 
         // Initial display update
-        await updateDisplay()
+        syncDesktopWindow()
+        await updatePixooIfNeeded()
 
         onStateChange?()
     }
 
     func cancelTimer() async {
-        guard case .running(_, _, let displayMode) = state else { return }
+        guard case .running(_, _, _, let display) = state else { return }
 
         stopDisplayTimer()
+        labelPromptWindow?.dismiss()
+        completionWindow?.dismiss()
 
-        // Restore state based on display mode
-        switch displayMode {
-        case .pixoo(let originalChannel):
+        if let originalChannel = display.pixooOriginalChannel {
             try? await pixooClient.setChannel(originalChannel)
-        case .macFallback:
-            fallbackWindow?.hide()
         }
 
         state = .idle
+        fallbackWindow?.hide()
         lastDisplayedMinute = -1
 
         onStateChange?()
@@ -148,7 +203,7 @@ class TimerManager: ObservableObject {
     }
 
     private func onDisplayTimerFire() async {
-        guard case .running(let endTime, _, _) = state else { return }
+        guard case .running(let endTime, _, _, _) = state else { return }
 
         // Check if timer is up
         if Date() >= endTime {
@@ -156,11 +211,12 @@ class TimerManager: ObservableObject {
             return
         }
 
-        // Update display every 5 seconds
-        if Date().timeIntervalSince(lastDisplayUpdate) >= 5.0 {
-            lastDisplayUpdate = Date()
-            await updateDisplay()
-        }
+        // The desktop window is local and cheap to redraw, and syncing it every
+        // second is also what makes the "always show" toggle take effect while a
+        // timer is running. The Pixoo is a network round trip, so it stays on a
+        // 5 second cadence.
+        syncDesktopWindow()
+        await updatePixooIfNeeded()
 
         // Update menu bar text when minute changes
         let currentMinute = minutesRemaining
@@ -170,36 +226,64 @@ class TimerManager: ObservableObject {
         }
     }
 
-    private func updateDisplay() async {
-        guard case .running(_, _, let displayMode) = state else { return }
+    /// The desktop timer is shown when the Pixoo isn't driving the timer (the
+    /// original fallback behaviour) or when the user has asked to always see it.
+    private var shouldShowDesktopWindow: Bool {
+        guard case .running(_, _, _, let display) = state else { return false }
+        return !display.usesPixoo || TimerSettings.alwaysShowDesktopTimer
+    }
 
-        let minutes = minutesRemaining
-        let currentProgress = progress
-
-        switch displayMode {
-        case .pixoo:
-            let frameData = frameRenderer.renderTimerFrame(minutesRemaining: minutes, progress: currentProgress)
-            try? await pixooClient.resetAnimationId()
-            try? await pixooClient.sendFrame(frameData)
-        case .macFallback:
-            if fallbackWindow == nil {
-                fallbackWindow = FallbackTimerWindow()
-            }
-            fallbackWindow?.show()
-            fallbackWindow?.update(minutes: minutes, progress: currentProgress)
+    private func syncDesktopWindow() {
+        guard case .running(_, _, let label, _) = state, shouldShowDesktopWindow else {
+            fallbackWindow?.hide()
+            return
         }
+
+        if fallbackWindow == nil {
+            fallbackWindow = FallbackTimerWindow()
+        }
+        fallbackWindow?.update(
+            minutes: minutesRemaining,
+            progress: progress,
+            label: TimerSettings.showLabelOnHover ? label : nil
+        )
+        fallbackWindow?.show()
+    }
+
+    private func updatePixooIfNeeded() async {
+        guard case .running(_, _, _, let display) = state, display.usesPixoo else { return }
+        guard Date().timeIntervalSince(lastPixooUpdate) >= 5.0 else { return }
+        lastPixooUpdate = Date()
+
+        let frameData = frameRenderer.renderTimerFrame(
+            minutesRemaining: minutesRemaining,
+            progress: progress
+        )
+        try? await pixooClient.resetAnimationId()
+        try? await pixooClient.sendFrame(frameData)
     }
 
     private func timerCompleted() async {
-        guard case .running(_, let totalMinutes, let displayMode) = state else { return }
+        guard case .running(_, let totalMinutes, let label, let display) = state else { return }
 
         stopDisplayTimer()
 
-        // Send notification
-        sendCompletionNotification(minutes: totalMinutes)
+        let desktopWindowVisible = shouldShowDesktopWindow
 
-        switch displayMode {
-        case .pixoo(let originalChannel):
+        // Send notification
+        sendCompletionNotification(minutes: totalMinutes, label: label)
+
+        // Put the card up before the alarm sequence, so what the timer was for is
+        // already on screen while the buzzer or sound plays.
+        if let label, TimerSettings.showLabelOnCompletion {
+            showCompletionCard(label: label, minutes: totalMinutes)
+        }
+
+        if desktopWindowVisible {
+            fallbackWindow?.flash()
+        }
+
+        if let originalChannel = display.pixooOriginalChannel {
             // Show "0" frame during buzzer
             let completionFrame = frameRenderer.renderCompletionFrame()
             try? await pixooClient.resetAnimationId()
@@ -213,10 +297,7 @@ class TimerManager: ObservableObject {
 
             // Restore channel
             try? await pixooClient.setChannel(originalChannel)
-
-        case .macFallback:
-            fallbackWindow?.flash()
-
+        } else {
             // Play selected sound for ~3 seconds
             let soundName = UserDefaults.standard.string(forKey: "completionSound") ?? "Glass"
             if let sound = NSSound(named: NSSound.Name(soundName)) {
@@ -227,23 +308,42 @@ class TimerManager: ObservableObject {
                 sound.play()
                 try? await Task.sleep(for: .seconds(1))
             }
-
-            fallbackWindow?.hide()
         }
 
         state = .idle
+        fallbackWindow?.hide()
         lastDisplayedMinute = -1
 
         onStateChange?()
     }
 
-    private func sendCompletionNotification(minutes: Int) {
+    /// The completion card stays up until dismissed, and offers the same timer
+    /// again — restarting is the most common thing to want at that moment.
+    private func showCompletionCard(label: String, minutes: Int) {
+        if completionWindow == nil {
+            completionWindow = TimerCompletionWindow()
+        }
+
+        completionWindow?.present(label: label, minutes: minutes) { [weak self] in
+            Task { @MainActor in
+                await self?.startTimer(minutes: minutes, label: label)
+            }
+        }
+    }
+
+    private func sendCompletionNotification(minutes: Int, label: String?) {
         let content = UNMutableNotificationContent()
-        content.title = "Timer Complete"
+        content.title = label ?? "Timer Complete"
         content.body = "\(minutes)-minute timer complete"
         content.categoryIdentifier = "TIMER_COMPLETE"
         content.sound = nil  // Use existing buzzer/sound
-        content.userInfo = ["duration": minutes]  // For "Repeat" action
+
+        // For the "Repeat" action: same duration, and the same label with it.
+        var userInfo: [String: Any] = ["duration": minutes]
+        if let label {
+            userInfo["label"] = label
+        }
+        content.userInfo = userInfo
 
         let request = UNNotificationRequest(
             identifier: UUID().uuidString,
