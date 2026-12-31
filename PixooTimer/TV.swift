@@ -6,8 +6,8 @@
 import AppKit
 import Combine
 
-/// The little TV on the Mac: one floating window that shows the timer while one is
-/// running and art the rest of the time.
+/// The little TV on the Mac: one floating window that plays art, with the timer on top
+/// while one is running.
 ///
 /// It opens in two ways. You can open it, and then it stays until you close it. A
 /// timer can also pop it up, and then it goes away when the timer ends.
@@ -73,7 +73,7 @@ final class TV: ObservableObject {
     func timerEnded() {
         flashing?.cancel()
         timerPopsUp = false
-        // Hidden before the timer is cleared, so art doesn't flash up on the way out.
+        // Hidden before the timer is cleared, so it doesn't change on the way out.
         refresh()
         timer = nil
     }
@@ -113,7 +113,7 @@ final class TV: ObservableObject {
                 window?.hide()
             }
         }
-        artPlayer.setTV(on: isOpen && !screensAreAsleep)
+        artPlayer.setTV(on: isVisible && !screensAreAsleep)
     }
 
     private func observe(

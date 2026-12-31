@@ -11,6 +11,7 @@ import Foundation
 enum TimerSettings {
     enum Key {
         static let alwaysShowDesktopTimer = "alwaysShowDesktopTimer"
+        static let showTimeLeftLine = "showTimeLeftLine"
         static let askForTimerLabel = "askForTimerLabel"
         static let showLabelOnHover = "showLabelOnHover"
         static let showLabelOnCompletion = "showLabelOnCompletion"
@@ -22,6 +23,7 @@ enum TimerSettings {
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             Key.alwaysShowDesktopTimer: false,
+            Key.showTimeLeftLine: true,
             Key.askForTimerLabel: false,
             Key.showLabelOnHover: true,
             Key.showLabelOnCompletion: true
@@ -30,6 +32,10 @@ enum TimerSettings {
 
     static var alwaysShowDesktopTimer: Bool {
         UserDefaults.standard.bool(forKey: Key.alwaysShowDesktopTimer)
+    }
+
+    static var showTimeLeftLine: Bool {
+        UserDefaults.standard.bool(forKey: Key.showTimeLeftLine)
     }
 
     static var askForTimerLabel: Bool {

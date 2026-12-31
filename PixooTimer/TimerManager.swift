@@ -17,7 +17,11 @@ import UserNotifications
 struct TimerDisplay {
     /// Channel to restore on the Pixoo when the timer ends.
     /// Nil when the Pixoo isn't driving this timer.
-    let pixooOriginalChannel: Int?
+    var pixooOriginalChannel: Int?
+    /// Set when the timer started without the Pixoo, so the TV pops up for it. It
+    /// stays up for the whole timer, even if the Pixoo comes back.
+    var needsTV = false
+    var hasReachedPixoo = false
 
     var usesPixoo: Bool { pixooOriginalChannel != nil }
 }
@@ -26,7 +30,7 @@ struct TimerDisplay {
 class TimerManager: ObservableObject {
     enum State {
         case idle
-        case running(endTime: Date, totalMinutes: Int, label: String?, display: TimerDisplay)
+        case running(clock: TimerClock, label: String?, display: TimerDisplay)
     }
 
     private(set) var state: State = .idle {
@@ -56,21 +60,18 @@ class TimerManager: ObservableObject {
 
     /// What the running timer is for, if it was given a label.
     var label: String? {
-        guard case .running(_, _, let label, _) = state else { return nil }
+        guard case .running(_, let label, _) = state else { return nil }
         return label
     }
 
     var minutesRemaining: Int {
-        guard case .running(let endTime, _, _, _) = state else { return 0 }
-        let remaining = endTime.timeIntervalSinceNow
-        return max(0, Int(ceil(remaining / 60)))
+        guard case .running(let clock, _, _) = state else { return 0 }
+        return clock.minutesLeft()
     }
 
     var progress: Double {
-        guard case .running(let endTime, let totalMinutes, _, _) = state else { return 0 }
-        let totalSeconds = Double(totalMinutes * 60)
-        let remainingSeconds = endTime.timeIntervalSinceNow
-        return max(0, min(1, 1 - (remainingSeconds / totalSeconds)))
+        guard case .running(let clock, _, _) = state else { return 0 }
+        return clock.progress()
     }
 
     init(pixooClient: PixooClient, artPlayer: ArtPlayer, tv: TV) {
@@ -139,54 +140,40 @@ class TimerManager: ObservableObject {
         completionWindow?.dismiss()
 
         // If already running with Pixoo, preserve original channel
-        var originalChannel: Int? = nil
-        if case .running(_, _, _, let display) = state {
-            originalChannel = display.pixooOriginalChannel
+        var display = TimerDisplay()
+        if case .running(_, _, let current) = state {
+            display.pixooOriginalChannel = current.pixooOriginalChannel
         }
 
-        // Stop existing timer
+        // The clock starts now, whatever the Pixoo has to say, and so does the timer
+        // on any art that's playing.
+        let clock = TimerClock(minutes: minutes)
         stopDisplayTimer()
-
-        // The timer takes the Pixoo over from art mode until it ends.
-        let artWasShowing = await artPlayer.suspend()
-
-        // Try to connect to Pixoo. The check is quick (1.5s) so a missing Pixoo
-        // doesn't hold up the timer, but the panel can take longer than that to
-        // answer right after an artwork upload.
-        let display: TimerDisplay
-        if let existing = originalChannel {
-            // Already connected, reuse channel
-            try? await pixooClient.resetAnimationId()
-            display = TimerDisplay(pixooOriginalChannel: existing)
-        } else if let channel = await pixooClient.quickCheck(timeout: artWasShowing ? 5 : 1.5) {
-            // Pixoo responded quickly
-            try? await pixooClient.resetAnimationId()
-            display = TimerDisplay(pixooOriginalChannel: channel)
-        } else {
-            // Pixoo unavailable or too slow, use the TV window alone
-            display = TimerDisplay(pixooOriginalChannel: nil)
-        }
-        guard turn == self.turn else { return }
-
-        // Set state
-        let endTime = Date().addingTimeInterval(TimeInterval(minutes * 60))
-        state = .running(endTime: endTime, totalMinutes: minutes, label: label, display: display)
+        state = .running(clock: clock, label: label, display: display)
         lastDisplayedMinute = -1
         lastPixooUpdate = .distantPast
-
-        // Start display updates
         startDisplayTimer()
-
-        // Initial display update
+        artPlayer.setTimer(clock)
         tv.timerStarted()
         syncTV()
-        await updatePixooIfNeeded()
-
         onStateChange?()
+
+        // With art on the Pixoo there's no need to ask whether it's there.
+        if !display.usesPixoo, !artPlayer.pixooHasArt {
+            // The check is quick (1.5s) so a missing Pixoo doesn't hold up the TV.
+            let channel = await pixooClient.quickCheck()
+            guard turn == self.turn, case .running(_, _, var display) = state else { return }
+            display.pixooOriginalChannel = channel
+            display.needsTV = channel == nil
+            state = .running(clock: clock, label: label, display: display)
+            if channel != nil { artPlayer.pixooAnswered() }
+            syncTV()
+        }
+        await updatePixooIfNeeded()
     }
 
     func cancelTimer() async {
-        guard case .running(_, _, _, let display) = state else { return }
+        guard case .running(_, _, let display) = state else { return }
         turn += 1
         let turn = turn
 
@@ -194,7 +181,8 @@ class TimerManager: ObservableObject {
         labelPromptWindow?.dismiss()
         completionWindow?.dismiss()
 
-        if let originalChannel = display.pixooOriginalChannel {
+        // Art that's on the Pixoo just carries on there, without the timer.
+        if !artPlayer.isOn, let originalChannel = display.pixooOriginalChannel {
             try? await pixooClient.setChannel(originalChannel)
             guard turn == self.turn else { return }
         }
@@ -208,7 +196,7 @@ class TimerManager: ObservableObject {
         state = .idle
         tv.timerEnded()
         lastDisplayedMinute = -1
-        artPlayer.resume()
+        artPlayer.setTimer(nil)
 
         onStateChange?()
     }
@@ -227,12 +215,26 @@ class TimerManager: ObservableObject {
     }
 
     private func onDisplayTimerFire() async {
-        guard case .running(let endTime, _, _, _) = state else { return }
+        guard case .running(let clock, let label, var display) = state else { return }
 
         // Check if timer is up
-        if Date() >= endTime {
+        if Date() >= clock.end {
             await timerCompleted()
             return
+        }
+
+        // Art can reach the Pixoo after the timer has started, and then the alarm
+        // can go there too.
+        if let channel = artPlayer.channel, channel != display.pixooOriginalChannel {
+            display.pixooOriginalChannel = channel
+            state = .running(clock: clock, label: label, display: display)
+        }
+
+        // Art was on the Pixoo when the timer started, but the Pixoo has gone.
+        if !display.hasReachedPixoo, !display.needsTV {
+            display.hasReachedPixoo = artPlayer.pixooHasTimer
+            display.needsTV = artPlayer.pixooIsMissing
+            state = .running(clock: clock, label: label, display: display)
         }
 
         // The TV window is local and cheap to redraw, and syncing it every
@@ -253,19 +255,26 @@ class TimerManager: ObservableObject {
     /// The TV shows the timer whenever it's open. It also pops up for one when the
     /// Pixoo isn't driving the timer or when the user has asked to always see it.
     private func syncTV() {
-        guard case .running(_, _, let label, let display) = state else { return }
+        guard case .running(_, let label, let display) = state else { return }
         tv.showTimer(
             TimerFace(
                 minutes: minutesRemaining,
                 progress: progress,
                 label: TimerSettings.showLabelOnHover ? label : nil
             ),
-            popUp: !display.usesPixoo || TimerSettings.alwaysShowDesktopTimer
+            popUp: display.needsTV || TimerSettings.alwaysShowDesktopTimer
         )
     }
 
+    /// Draws the full-screen timer on the Pixoo, unless art is on there. Art comes with
+    /// the timer already on it.
     private func updatePixooIfNeeded() async {
-        guard case .running(_, _, _, let display) = state, display.usesPixoo else { return }
+        guard case .running(_, _, let display) = state, display.usesPixoo else { return }
+        guard !artPlayer.isOn else {
+            // If art is turned off on the Pixoo, this takes over right away.
+            lastPixooUpdate = .distantPast
+            return
+        }
         guard Date().timeIntervalSince(lastPixooUpdate) >= 5.0 else { return }
         lastPixooUpdate = Date()
 
@@ -278,8 +287,9 @@ class TimerManager: ObservableObject {
     }
 
     private func timerCompleted() async {
-        guard case .running(_, let totalMinutes, let label, let display) = state else { return }
+        guard case .running(let clock, let label, let display) = state else { return }
 
+        let totalMinutes = clock.minutes
         let turn = turn
 
         stopDisplayTimer()
@@ -297,9 +307,16 @@ class TimerManager: ObservableObject {
 
         // The alarm takes a few seconds, and a new timer can start in that time.
         // From then on the display belongs to the new one.
-        if let originalChannel = display.pixooOriginalChannel {
+        let hasPixoo = artPlayer.isOn ? artPlayer.pixooHasArt : display.usesPixoo
+        if hasPixoo {
+            if artPlayer.isOn {
+                await artPlayer.holdPixoo()
+                guard turn == self.turn else { return }
+            }
             guard await soundPixooAlarm(turn: turn) else { return }
-            try? await pixooClient.setChannel(originalChannel)
+            if !artPlayer.isOn, let originalChannel = display.pixooOriginalChannel {
+                try? await pixooClient.setChannel(originalChannel)
+            }
         } else {
             await playCompletionSound(turn: turn)
         }

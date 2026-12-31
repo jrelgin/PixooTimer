@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("pixooIP") private var ipAddress: String = ""
     @AppStorage("completionSound") private var selectedSound: String = "Glass"
     @AppStorage(TimerSettings.Key.alwaysShowDesktopTimer) private var alwaysShowDesktopTimer: Bool = false
+    @AppStorage(TimerSettings.Key.showTimeLeftLine) private var showTimeLeftLine: Bool = true
     @AppStorage(TimerSettings.Key.askForTimerLabel) private var askForTimerLabel: Bool = false
     @AppStorage(TimerSettings.Key.showLabelOnHover) private var showLabelOnHover: Bool = true
     @AppStorage(TimerSettings.Key.showLabelOnCompletion) private var showLabelOnCompletion: Bool = true
@@ -60,6 +61,8 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Show time left as a line around the edge", isOn: $showTimeLeftLine)
+
                 Toggle("Always show desktop timer", isOn: $alwaysShowDesktopTimer)
 
                 Picker("Completion Sound", selection: $selectedSound) {
@@ -72,9 +75,9 @@ struct SettingsView: View {
                     playSound(selectedSound)
                 }
             } header: {
-                Text("Desktop Timer")
+                Text("Timer")
             } footer: {
-                Text("The TV window pops up for a timer when the Pixoo is unavailable. Turn this on to have it pop up even while the Pixoo is showing the timer.\n\nThe sound plays when a timer completes without the Pixoo.")
+                Text("The line goes around the art, on the TV and the Pixoo. The minutes always show.\n\nThe TV window pops up for a timer when the Pixoo is unavailable. “Always show desktop timer” has it pop up even while the Pixoo is showing the timer.\n\nThe sound plays when a timer completes without the Pixoo.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -92,7 +95,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 340, height: 650)
+        .frame(width: 340, height: 755)
         .padding()
     }
 

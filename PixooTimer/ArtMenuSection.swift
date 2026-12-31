@@ -30,10 +30,8 @@ struct ArtMenuSection: View {
                     artPlayer.toggleLove()
                 }
 
-                if !artPlayer.isSuspended {
-                    Button("Skip") {
-                        artPlayer.skip()
-                    }
+                Button("Skip") {
+                    artPlayer.skip()
                 }
             }
 
@@ -59,7 +57,6 @@ struct ArtMenuSection: View {
     }
 
     private var status: String? {
-        if artPlayer.isSuspended { return "Art resumes after the timer" }
         if let problem = artPlayer.problem { return problem }
         return artPlayer.current == nil ? "Loading art…" : nil
     }

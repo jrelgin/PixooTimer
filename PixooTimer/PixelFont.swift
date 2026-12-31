@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct PixelFont {
+nonisolated struct PixelFont {
     // 5x7 bitmap font for digits 0-9
     // Each digit is represented as an array of rows, where each row is an array of booleans
     static let digits: [[UInt8]] = [

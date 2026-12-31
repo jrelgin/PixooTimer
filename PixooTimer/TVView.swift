@@ -5,10 +5,13 @@
 
 import SwiftUI
 
-/// What's on the TV: the timer or the art, with controls while you point at it.
+/// What's on the TV: the art with any timer on top, and controls while you point at it.
 struct TVView: View {
     @ObservedObject var tv: TV
     @ObservedObject var artPlayer: ArtPlayer
+    @AppStorage(TimerSettings.Key.showTimeLeftLine) private var showsLine = true
+
+    private static let roundness = 0.08
 
     var body: some View {
         GeometryReader { space in
@@ -18,25 +21,44 @@ struct TVView: View {
                 if tv.isVisible { picture(side: side) }
             }
             .overlay(alignment: .topLeading) {
-                if tv.isHovering { closeButton }
+                if tv.isHovering { closeButton.padding(lineSpace(side: side)) }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: side * 0.08))
+            .clipShape(RoundedRectangle(cornerRadius: side * Self.roundness))
             .animation(.easeOut(duration: 0.15), value: tv.isHovering)
         }
     }
 
     @ViewBuilder
     private func picture(side: CGFloat) -> some View {
-        if let timer = tv.timer {
-            TimerFaceView(face: timer, side: side, isHovering: tv.isHovering)
-        } else if let showing = artPlayer.showing {
+        if let showing = artPlayer.showing {
             PixelArtView(art: showing.art)
                 .id(showing.piece.id)
                 .accessibilityLabel("\(showing.piece.title) by \(showing.piece.artistName)")
-                .overlay(alignment: .bottom) {
-                    if tv.isHovering { controls(for: showing.piece) }
+                .overlay {
+                    if let timer = tv.timer {
+                        TimerOnArtView(
+                            face: timer,
+                            side: side,
+                            cornerRadius: side * Self.roundness,
+                            showsLine: showsLine,
+                            isHovering: tv.isHovering
+                        )
+                    }
                 }
+                .overlay(alignment: .bottom) {
+                    if tv.isHovering {
+                        controls(for: showing.piece, lineSpace: lineSpace(side: side))
+                    }
+                }
+                .overlay {
+                    // The alarm flashes over everything, with the art still going.
+                    if let timer = tv.timer, timer.isFlashing {
+                        TimerFaceView(face: timer, side: side)
+                    }
+                }
+        } else if let timer = tv.timer {
+            TimerFaceView(face: timer, side: side, isHovering: tv.isHovering)
         } else {
             Text(artPlayer.problem ?? "Loading art…")
                 .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -46,9 +68,20 @@ struct TVView: View {
         }
     }
 
-    private func controls(for piece: ArtPiece) -> some View {
+    /// Room for the timer's line, so the controls don't sit on it.
+    private func lineSpace(side: CGFloat) -> CGFloat {
+        guard tv.timer != nil, showsLine, artPlayer.showing != nil else { return 0 }
+        return side * CGFloat(TimerStamp.lineWidth) / CGFloat(PixelArtDecoder.side)
+    }
+
+    private func controls(for piece: ArtPiece, lineSpace: CGFloat) -> some View {
         HStack(spacing: 2) {
             VStack(alignment: .leading, spacing: 1) {
+                if let label = tv.timer?.label {
+                    Text(label)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .padding(.bottom, 2)
+                }
                 Text(piece.title)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                 Text("by \(piece.artistName)")
@@ -72,6 +105,7 @@ struct TVView: View {
         .padding(.trailing, 6)
         .padding(.bottom, 6)
         .padding(.top, 22)
+        .padding([.horizontal, .bottom], lineSpace)
         .background(
             LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom)
         )
