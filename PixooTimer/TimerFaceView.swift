@@ -1,5 +1,5 @@
 //
-//  FallbackTimerView.swift
+//  TimerFaceView.swift
 //  PixooTimer
 //
 //  Created by Jason Elgin on 1/8/26.
@@ -34,13 +34,24 @@ struct PieSlice: Shape {
     }
 }
 
-struct FallbackTimerView: View {
-    let minutes: Int
-    let progress: Double
-    let isFlashing: Bool
+/// What the timer says at one moment.
+struct TimerFace: Equatable {
+    var minutes: Int
+    var progress: Double
     /// What the timer is for. Nil when unlabelled or when the hover reveal is off.
-    var label: String? = nil
+    var label: String?
+    var isFlashing = false
+}
+
+struct TimerFaceView: View {
+    let face: TimerFace
+    let side: CGFloat
     var isHovering: Bool = false
+
+    private var minutes: Int { face.minutes }
+    private var progress: Double { face.progress }
+    private var label: String? { face.label }
+    private var isFlashing: Bool { face.isFlashing }
 
     // Same gradient colors as Pixoo display (vivid)
     private let cyan = Color(red: 0/255, green: 220/255, blue: 255/255)      // Bright Cyan
@@ -67,30 +78,29 @@ struct FallbackTimerView: View {
             if !isFlashing {
                 PieSlice(endAngle: .degrees((1.0 - progress) * 360))
                     .fill(pieColor)
-                    .frame(width: 90, height: 90)
+                    .frame(width: side * 0.75, height: side * 0.75)
             }
 
             // Minutes display
             Text("\(minutes)")
-                .font(.system(size: 48, weight: .bold, design: .rounded))
+                .font(.system(size: side * 0.4, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
                 .shadow(color: .black.opacity(0.3), radius: 2, x: 1, y: 1)
         }
-        .frame(width: 120, height: 120)
+        .frame(width: side, height: side)
         .overlay(alignment: .bottom) { labelBand }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
         .animation(.easeOut(duration: 0.15), value: showsLabel)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
     }
 
-    /// The label only appears on hover: at rest the tile is a glanceable count,
+    /// The label only appears on hover: at rest the timer is a glanceable count,
     /// and the "what for" is there the moment you point at it.
     @ViewBuilder
     private var labelBand: some View {
         if showsLabel, let label {
             Text(label)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(.system(size: max(11, side * 0.055), weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -140,23 +150,9 @@ struct FallbackTimerView: View {
 
 #Preview {
     HStack(spacing: 20) {
-        VStack(spacing: 20) {
-            FallbackTimerView(minutes: 25, progress: 0.0, isFlashing: false)
-            FallbackTimerView(minutes: 10, progress: 0.5, isFlashing: false)
-            FallbackTimerView(minutes: 1, progress: 0.95, isFlashing: false)
-            FallbackTimerView(minutes: 0, progress: 1.0, isFlashing: true)
-        }
-
-        VStack(spacing: 20) {
-            FallbackTimerView(minutes: 25, progress: 0.0, isFlashing: false,
-                              label: "Deep work", isHovering: true)
-            FallbackTimerView(minutes: 10, progress: 0.5, isFlashing: false,
-                              label: "Bread out of the oven", isHovering: true)
-            FallbackTimerView(minutes: 1, progress: 0.95, isFlashing: false,
-                              label: "Deep work", isHovering: false)
-            FallbackTimerView(minutes: 0, progress: 1.0, isFlashing: true,
-                              label: "Deep work", isHovering: true)
-        }
+        TimerFaceView(face: TimerFace(minutes: 25, progress: 0), side: 128)
+        TimerFaceView(face: TimerFace(minutes: 10, progress: 0.5, label: "Deep work"), side: 256, isHovering: true)
+        TimerFaceView(face: TimerFace(minutes: 0, progress: 1, isFlashing: true), side: 128)
     }
     .padding()
     .background(Color.gray)

@@ -12,9 +12,8 @@ import UserNotifications
 
 /// Where a running timer is being drawn.
 ///
-/// The Pixoo and the desktop window are no longer either/or: the desktop timer
-/// can be pinned on (Settings → "Always show desktop timer") while the Pixoo
-/// drives the LED panel, so the two are tracked independently.
+/// The Pixoo and the TV window aren't either/or: the TV can be open while the
+/// Pixoo drives the LED panel, so the two are tracked independently.
 struct TimerDisplay {
     /// Channel to restore on the Pixoo when the timer ends.
     /// Nil when the Pixoo isn't driving this timer.
@@ -36,10 +35,15 @@ class TimerManager: ObservableObject {
     private var displayTimer: Timer?
     private var lastDisplayedMinute: Int = -1
     private var lastPixooUpdate: Date = .distantPast
+    /// Goes up whenever a timer is started or canceled. Starting and finishing both
+    /// wait on the Pixoo or a sound, and this is how they notice that something
+    /// newer has taken over in the meantime.
+    private var turn = 0
 
     private let pixooClient: PixooClient
+    private let artPlayer: ArtPlayer
+    private let tv: TV
     private let frameRenderer = FrameRenderer()
-    private var fallbackWindow: FallbackTimerWindow?
     private var labelPromptWindow: TimerLabelPromptWindow?
     private var completionWindow: TimerCompletionWindow?
 
@@ -69,8 +73,10 @@ class TimerManager: ObservableObject {
         return max(0, min(1, 1 - (remainingSeconds / totalSeconds)))
     }
 
-    init(pixooClient: PixooClient) {
+    init(pixooClient: PixooClient, artPlayer: ArtPlayer, tv: TV) {
         self.pixooClient = pixooClient
+        self.artPlayer = artPlayer
+        self.tv = tv
         setupNotificationObserver()
     }
 
@@ -126,6 +132,9 @@ class TimerManager: ObservableObject {
             TimerSettings.rememberLabel(label)
         }
 
+        turn += 1
+        let turn = turn
+
         // A new timer supersedes the previous one's alert.
         completionWindow?.dismiss()
 
@@ -138,20 +147,26 @@ class TimerManager: ObservableObject {
         // Stop existing timer
         stopDisplayTimer()
 
-        // Try to connect to Pixoo (quick check with 1.5s timeout)
+        // The timer takes the Pixoo over from art mode until it ends.
+        let artWasShowing = await artPlayer.suspend()
+
+        // Try to connect to Pixoo. The check is quick (1.5s) so a missing Pixoo
+        // doesn't hold up the timer, but the panel can take longer than that to
+        // answer right after an artwork upload.
         let display: TimerDisplay
         if let existing = originalChannel {
             // Already connected, reuse channel
             try? await pixooClient.resetAnimationId()
             display = TimerDisplay(pixooOriginalChannel: existing)
-        } else if let channel = await pixooClient.quickCheck() {
+        } else if let channel = await pixooClient.quickCheck(timeout: artWasShowing ? 5 : 1.5) {
             // Pixoo responded quickly
             try? await pixooClient.resetAnimationId()
             display = TimerDisplay(pixooOriginalChannel: channel)
         } else {
-            // Pixoo unavailable or too slow, use the desktop window alone
+            // Pixoo unavailable or too slow, use the TV window alone
             display = TimerDisplay(pixooOriginalChannel: nil)
         }
+        guard turn == self.turn else { return }
 
         // Set state
         let endTime = Date().addingTimeInterval(TimeInterval(minutes * 60))
@@ -163,7 +178,8 @@ class TimerManager: ObservableObject {
         startDisplayTimer()
 
         // Initial display update
-        syncDesktopWindow()
+        tv.timerStarted()
+        syncTV()
         await updatePixooIfNeeded()
 
         onStateChange?()
@@ -171,6 +187,8 @@ class TimerManager: ObservableObject {
 
     func cancelTimer() async {
         guard case .running(_, _, _, let display) = state else { return }
+        turn += 1
+        let turn = turn
 
         stopDisplayTimer()
         labelPromptWindow?.dismiss()
@@ -178,16 +196,22 @@ class TimerManager: ObservableObject {
 
         if let originalChannel = display.pixooOriginalChannel {
             try? await pixooClient.setChannel(originalChannel)
+            guard turn == self.turn else { return }
         }
 
-        state = .idle
-        fallbackWindow?.hide()
-        lastDisplayedMinute = -1
-
-        onStateChange?()
+        returnToIdle()
     }
 
     // MARK: - Private Methods
+
+    private func returnToIdle() {
+        state = .idle
+        tv.timerEnded()
+        lastDisplayedMinute = -1
+        artPlayer.resume()
+
+        onStateChange?()
+    }
 
     private func startDisplayTimer() {
         displayTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -211,11 +235,11 @@ class TimerManager: ObservableObject {
             return
         }
 
-        // The desktop window is local and cheap to redraw, and syncing it every
+        // The TV window is local and cheap to redraw, and syncing it every
         // second is also what makes the "always show" toggle take effect while a
         // timer is running. The Pixoo is a network round trip, so it stays on a
         // 5 second cadence.
-        syncDesktopWindow()
+        syncTV()
         await updatePixooIfNeeded()
 
         // Update menu bar text when minute changes
@@ -226,28 +250,18 @@ class TimerManager: ObservableObject {
         }
     }
 
-    /// The desktop timer is shown when the Pixoo isn't driving the timer (the
-    /// original fallback behaviour) or when the user has asked to always see it.
-    private var shouldShowDesktopWindow: Bool {
-        guard case .running(_, _, _, let display) = state else { return false }
-        return !display.usesPixoo || TimerSettings.alwaysShowDesktopTimer
-    }
-
-    private func syncDesktopWindow() {
-        guard case .running(_, _, let label, _) = state, shouldShowDesktopWindow else {
-            fallbackWindow?.hide()
-            return
-        }
-
-        if fallbackWindow == nil {
-            fallbackWindow = FallbackTimerWindow()
-        }
-        fallbackWindow?.update(
-            minutes: minutesRemaining,
-            progress: progress,
-            label: TimerSettings.showLabelOnHover ? label : nil
+    /// The TV shows the timer whenever it's open. It also pops up for one when the
+    /// Pixoo isn't driving the timer or when the user has asked to always see it.
+    private func syncTV() {
+        guard case .running(_, _, let label, let display) = state else { return }
+        tv.showTimer(
+            TimerFace(
+                minutes: minutesRemaining,
+                progress: progress,
+                label: TimerSettings.showLabelOnHover ? label : nil
+            ),
+            popUp: !display.usesPixoo || TimerSettings.alwaysShowDesktopTimer
         )
-        fallbackWindow?.show()
     }
 
     private func updatePixooIfNeeded() async {
@@ -266,9 +280,9 @@ class TimerManager: ObservableObject {
     private func timerCompleted() async {
         guard case .running(_, let totalMinutes, let label, let display) = state else { return }
 
-        stopDisplayTimer()
+        let turn = turn
 
-        let desktopWindowVisible = shouldShowDesktopWindow
+        stopDisplayTimer()
 
         // Send notification
         sendCompletionNotification(minutes: totalMinutes, label: label)
@@ -279,42 +293,44 @@ class TimerManager: ObservableObject {
             showCompletionCard(label: label, minutes: totalMinutes)
         }
 
-        if desktopWindowVisible {
-            fallbackWindow?.flash()
-        }
+        tv.flash()
 
+        // The alarm takes a few seconds, and a new timer can start in that time.
+        // From then on the display belongs to the new one.
         if let originalChannel = display.pixooOriginalChannel {
-            // Show "0" frame during buzzer
-            let completionFrame = frameRenderer.renderCompletionFrame()
-            try? await pixooClient.resetAnimationId()
-            try? await pixooClient.sendFrame(completionFrame)
-
-            // Play buzzer
-            try? await pixooClient.playBuzzer(activeMs: 500, offMs: 500, totalMs: 3000)
-
-            // Wait for buzzer to finish
-            try? await Task.sleep(for: .seconds(3.5))
-
-            // Restore channel
+            guard await soundPixooAlarm(turn: turn) else { return }
             try? await pixooClient.setChannel(originalChannel)
         } else {
-            // Play selected sound for ~3 seconds
-            let soundName = UserDefaults.standard.string(forKey: "completionSound") ?? "Glass"
-            if let sound = NSSound(named: NSSound.Name(soundName)) {
-                sound.play()
-                try? await Task.sleep(for: .seconds(1))
-                sound.play()
-                try? await Task.sleep(for: .seconds(1))
-                sound.play()
-                try? await Task.sleep(for: .seconds(1))
-            }
+            await playCompletionSound(turn: turn)
         }
+        guard turn == self.turn else { return }
 
-        state = .idle
-        fallbackWindow?.hide()
-        lastDisplayedMinute = -1
+        returnToIdle()
+    }
 
-        onStateChange?()
+    /// Shows "0" and buzzes. Returns false if another timer took over meanwhile.
+    private func soundPixooAlarm(turn: Int) async -> Bool {
+        let completionFrame = frameRenderer.renderCompletionFrame()
+        try? await pixooClient.resetAnimationId()
+        guard turn == self.turn else { return false }
+        try? await pixooClient.sendFrame(completionFrame)
+        guard turn == self.turn else { return false }
+        try? await pixooClient.playBuzzer(activeMs: 500, offMs: 500, totalMs: 3000)
+
+        // Wait for buzzer to finish
+        try? await Task.sleep(for: .seconds(3.5))
+        return turn == self.turn
+    }
+
+    /// Plays the selected sound for about 3 seconds.
+    private func playCompletionSound(turn: Int) async {
+        let soundName = UserDefaults.standard.string(forKey: "completionSound") ?? "Glass"
+        guard let sound = NSSound(named: NSSound.Name(soundName)) else { return }
+        for _ in 0..<3 {
+            guard turn == self.turn else { return }
+            sound.play()
+            try? await Task.sleep(for: .seconds(1))
+        }
     }
 
     /// The completion card stays up until dismissed, and offers the same timer

@@ -9,8 +9,9 @@ A macOS menu bar app that displays a visual countdown timer on your [Divoom Pixo
 - **Menu bar timer** - Quick access to preset durations (5, 10, 15, 25, 45 minutes)
 - **Pixoo 64 integration** - Displays timer on your LED panel with vivid gradient colors
 - **Time Timer-style progress** - Shrinking pie chart shows remaining time at a glance
-- **Desktop timer** - Floating Mac window when the Pixoo is unavailable, or always on screen if you prefer
-- **Timer labels** - Note what a timer is for; hover the desktop timer to see it, and it reappears when time's up
+- **A little TV on your Mac** - A floating window that shows the timer or your art, with or without the Pixoo
+- **Timer labels** - Note what a timer is for; hover the timer on the TV to see it, and it reappears when time's up
+- **Art mode** - Plays the pixel art you've saved between timers, and finds new pieces that suit your taste
 - **Completion alerts** - Buzzer on Pixoo or customizable system sounds on Mac
 
 ## Screenshots
@@ -37,23 +38,46 @@ To find your Pixoo's IP address, open the Divoom app → Device → Settings.
 ## Usage
 
 - Click the menu bar icon to select a timer duration
-- The timer appears on your Pixoo (or as a floating Mac window)
+- The timer appears on your Pixoo (or on the TV window on your Mac)
 - When complete, the Pixoo buzzes or Mac plays your selected sound
 - Click **Cancel Timer** to stop early
 
 ### Labels
 
 Pick **Start with Label…** to say what a timer is for. The label is hidden until
-you hover the desktop timer, and comes back as a card you dismiss when time's up.
+you hover the timer on the TV, and comes back as a card you dismiss when time's up.
 
 Turn on **Settings → Timer Labels → Ask what the timer is for** to be asked every
 time instead, and turn either the hover reveal or the end-of-timer card off there.
 
-### Keeping the desktop timer on screen
+### The TV
 
-The floating Mac timer normally appears only when the Pixoo is unreachable. Turn
-on **Settings → Desktop Timer → Always show desktop timer** to keep it on screen
-alongside the Pixoo — useful when the panel isn't in your line of sight.
+The Mac has its own little TV: a floating window that shows the timer while one is
+running and pixel art the rest of the time. Pick **Open TV** to turn it on, with or
+without a Pixoo. Drag it anywhere, and drag an edge to resize it.
+
+Point at it for **Love**, **Skip**, the piece's title and a close button.
+
+If the TV is closed and the Pixoo is unreachable, it pops up for a timer and closes when
+the timer ends. Turn on **Settings → Desktop Timer → Always show desktop timer** to have
+it pop up alongside the Pixoo too.
+
+### Art mode
+
+Pick **Play Art on Pixoo**, or open the TV, for a pixel art station. It shows a piece every
+minute: mostly ones you've saved, with something new from Divoom's gallery every third
+one. When both are on, they show the same piece. No account is needed.
+
+- **♡ Love** saves a piece, so it keeps coming back
+- **Skip** moves on, and a new piece you skip won't return
+
+New pieces are chosen by popularity and by how much they look like what you've saved,
+using your Mac's built-in image recognition. It starts judging after five saves and five
+skips, and what you save and skip stays on your Mac. Divoom's gallery has no official
+API, so finding new art may stop working if they change it; saved pieces keep playing.
+
+A timer always takes over the display, and the art comes back when it ends. Changing
+the channel in the Divoom app turns art off on the Pixoo; the TV keeps playing.
 
 ## How It Works
 

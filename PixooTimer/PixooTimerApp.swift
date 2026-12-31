@@ -11,12 +11,22 @@ import UserNotifications
 @main
 struct PixooTimerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @StateObject private var timerManager = TimerManager(pixooClient: PixooClient.shared)
+    @StateObject private var timerManager: TimerManager
+    @StateObject private var artPlayer: ArtPlayer
+    @StateObject private var tv: TV
 
     init() {
         // Before any view reads a preference, so "on unless turned off" toggles
         // start out on.
         TimerSettings.registerDefaults()
+
+        let artPlayer = ArtPlayer(client: PixooClient.shared)
+        let tv = TV(artPlayer: artPlayer)
+        _artPlayer = StateObject(wrappedValue: artPlayer)
+        _tv = StateObject(wrappedValue: tv)
+        _timerManager = StateObject(
+            wrappedValue: TimerManager(pixooClient: PixooClient.shared, artPlayer: artPlayer, tv: tv)
+        )
     }
 
     var body: some Scene {
@@ -24,7 +34,7 @@ struct PixooTimerApp: App {
             timerManager.isRunning ? "\(timerManager.minutesRemaining)" : "Timer",
             systemImage: timerManager.isRunning ? "timer.circle.fill" : "timer"
         ) {
-            TimerMenuView(timerManager: timerManager)
+            TimerMenuView(timerManager: timerManager, artPlayer: artPlayer, tv: tv)
         }
 
         Window("Settings", id: "settings") {

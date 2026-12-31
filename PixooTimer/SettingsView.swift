@@ -74,7 +74,7 @@ struct SettingsView: View {
             } header: {
                 Text("Desktop Timer")
             } footer: {
-                Text("The desktop timer always appears when the Pixoo is unavailable. Turn this on to keep it on screen even while the Pixoo is showing the timer.\n\nThe sound plays when a timer completes without the Pixoo.")
+                Text("The TV window pops up for a timer when the Pixoo is unavailable. Turn this on to have it pop up even while the Pixoo is showing the timer.\n\nThe sound plays when a timer completes without the Pixoo.")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

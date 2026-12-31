@@ -9,6 +9,8 @@ import SwiftUI
 
 struct TimerMenuView: View {
     @ObservedObject var timerManager: TimerManager
+    @ObservedObject var artPlayer: ArtPlayer
+    @ObservedObject var tv: TV
     @Environment(\.openWindow) private var openWindow
 
     @AppStorage(TimerSettings.Key.askForTimerLabel) private var askForTimerLabel: Bool = false
@@ -55,6 +57,10 @@ struct TimerMenuView: View {
             Divider()
         }
 
+        ArtMenuSection(artPlayer: artPlayer, tv: tv)
+
+        Divider()
+
         Button("Settings...") {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "settings")
@@ -64,6 +70,7 @@ struct TimerMenuView: View {
 
         Button("Quit") {
             Task {
+                await artPlayer.shutDown()
                 await timerManager.cancelTimer()
                 NSApplication.shared.terminate(nil)
             }

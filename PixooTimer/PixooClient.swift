@@ -93,16 +93,18 @@ class PixooClient {
         _ = try await sendCommand(["Command": "Draw/ResetHttpGifId"])
     }
 
-    func sendFrame(_ rgbData: Data, picId: Int = 1) async throws {
+    /// Sends one frame. An animation is sent as one call per frame, all with the
+    /// same count and speed, and the Pixoo loops it once the last one arrives.
+    func sendFrame(_ rgbData: Data, index: Int = 0, of count: Int = 1, milliseconds: Int = 1000) async throws {
         let base64Data = rgbData.base64EncodedString()
 
         _ = try await sendCommand([
             "Command": "Draw/SendHttpGif",
-            "PicID": picId,
-            "PicNum": 1,
-            "PicOffset": 0,
+            "PicID": 1,
+            "PicNum": count,
+            "PicOffset": index,
             "PicWidth": 64,
-            "PicSpeed": 1000,
+            "PicSpeed": milliseconds,
             "PicData": base64Data
         ])
     }
@@ -130,13 +132,13 @@ class PixooClient {
     }
 
     /// Quick connection check with shorter timeout for startup
-    func quickCheck() async -> Int? {
+    func quickCheck(timeout: TimeInterval = 1.5) async -> Int? {
         guard isConfigured else { return nil }
 
         // Create a session with shorter timeout for quick check
         let quickConfig = URLSessionConfiguration.default
-        quickConfig.timeoutIntervalForRequest = 1.5
-        quickConfig.timeoutIntervalForResource = 1.5
+        quickConfig.timeoutIntervalForRequest = timeout
+        quickConfig.timeoutIntervalForResource = timeout
         let quickSession = URLSession(configuration: quickConfig)
 
         guard let url = URL(string: "http://\(ipAddress)/post") else { return nil }
